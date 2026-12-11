@@ -75,7 +75,7 @@ public class ShowcasePlugin extends BasePlugin {
         client.fetch(ShowcaseCategory.class, "anime")
             .switchIfEmpty(client.create(defaultAnimeCategory()))
             .subscribe();
-        client.fetch(ShowcaseSettings.class, "showcase-settings")
+        client.fetch(ShowcaseSettings.class, ShowcaseSettings.RESOURCE_NAME)
             .switchIfEmpty(client.create(defaultSettings()))
             .subscribe();
         // For built-in templates we always sync the spec with the latest preset
@@ -107,7 +107,7 @@ public class ShowcasePlugin extends BasePlugin {
     private ShowcaseSettings defaultSettings() {
         var settings = new ShowcaseSettings();
         var metadata = new Metadata();
-        metadata.setName("showcase-settings");
+        metadata.setName(ShowcaseSettings.RESOURCE_NAME);
         settings.setMetadata(metadata);
         return settings;
     }

@@ -1,5 +1,6 @@
 package com.wangxinyang.showcase.extension;
 
+import java.util.Locale;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import run.halo.app.extension.AbstractExtension;
@@ -10,10 +11,44 @@ import run.halo.app.extension.GVK;
 @GVK(group = "showcase.halo.run", version = "v1alpha1", kind = "ShowcaseSettings",
     plural = "showcasesettings", singular = "showcasesetting")
 public class ShowcaseSettings extends AbstractExtension {
+    public static final String RESOURCE_NAME = "showcase-settings";
     public static final String DEFAULT_THEME_COLOR = "#E96F9D";
     public static final String DEFAULT_TWIKOO_JS_URL = "https://cdn.staticfile.net/twikoo/1.6.40/twikoo.all.min.js";
 
     private SettingsSpec spec = defaults();
+
+    public static SettingsSpec normalizePageText(SettingsSpec spec) {
+        var defaults = defaults();
+        spec.setPageTitle(normalizeText(spec.getPageTitle(), 80, defaults.getPageTitle(), true));
+        spec.setSubtitle(normalizeText(spec.getSubtitle(), 180, defaults.getSubtitle(), false));
+        spec.setOwnerText(normalizeText(spec.getOwnerText(), 180, defaults.getOwnerText(), false));
+        spec.setSignatureText(normalizeText(spec.getSignatureText(), 240, defaults.getSignatureText(), false));
+        return spec;
+    }
+
+    public static String normalizeSiteName(String value) {
+        return normalizeText(value, 120, "我的博客", true);
+    }
+
+    private static String normalizeText(String value, int maxLength, String fallback, boolean required) {
+        if (value == null) return fallback;
+        var text = value.trim();
+        if (required && text.isEmpty()) return fallback;
+        return text.substring(0, Math.min(text.length(), maxLength));
+    }
+
+    public static String normalizeThemeColor(String value) {
+        var text = value == null ? "" : value.trim();
+        var color = text.substring(0, Math.min(text.length(), 7)).toUpperCase(Locale.ROOT);
+        if (!color.startsWith("#")) color = "#" + color;
+        if (color.matches("#[0-9A-F]{3}")) {
+            color = "#" + color.charAt(1) + color.charAt(1)
+                + color.charAt(2) + color.charAt(2)
+                + color.charAt(3) + color.charAt(3);
+        }
+        return color.matches("#[0-9A-F]{6}")
+            ? color : DEFAULT_THEME_COLOR;
+    }
 
     public static SettingsSpec defaults() {
         var spec = new SettingsSpec();

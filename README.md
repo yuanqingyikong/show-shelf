@@ -6,6 +6,15 @@
 
 [在线演示](https://wangxinyang.top/movie) ｜ [使用教程](https://www.wangxinyang.top/archives/halo-zhan-shi-jia-da-zao-zi-ji-de-zhuan-shu-shou-cang-zhan-shi-ye-mian) ｜ [版本下载](https://github.com/WXY-333/show-shelf/releases) ｜ [问题反馈](https://github.com/WXY-333/show-shelf/issues)
 
+## Sakura · xhalo 适配
+
+本分支基于 [WXY-333/show-shelf](https://github.com/WXY-333/show-shelf)，保留原作者署名与 MIT 许可，源码维护于 [yuanqingyikong/show-shelf](https://github.com/yuanqingyikong/show-shelf)。
+
+- 启用 Sakura · xhalo 时，展示架使用主题基色与霞鹜文楷开关。首屏 HTML 提供已保存的标题、配色和字体设置。
+- 新增内容以标题、分类、状态、个人评分和短评为主，其他资料收在可展开区域，支持直接手填发布。
+- 资料导入支持 Bangumi 和 TMDB 链接。粘贴 B 站番剧或分享链接可填入公开的标题、封面与简介，封面经 Halo 附件接口存入后台配置的存储策略。
+- 个人评分与短评由作者填写，导入时保留已有内容。前台卡片显示一行短评，详情中可查看完整内容。
+
 ## 项目介绍
 
 展示架不依赖 Halo 主题样式，启用后在 Halo Console 的“内容”分组中提供管理入口，并生成访客无需登录即可访问的独立页面。前台支持卡片和列表视图、分类与二级标题、搜索、详情弹窗、主题色、昼夜模式、背景媒体及动效；后台支持完整内容管理、拖拽排序、分类模板、自定义字段和 Bangumi 条目解析。
@@ -23,7 +32,7 @@
 - 新增、编辑、删除、发布或隐藏展示内容。
 - 支持标题、分类、二级标题、封面、简介、观看感受、状态、评分、标签、观看链接及其他链接。
 - 支持从 Halo 附件库选择封面并预览，也支持外部图片 URL。
-- 支持粘贴 Bangumi 条目链接或 ID，一键解析封面、标题、评分、简介和标签。
+- 支持粘贴 Bangumi 条目链接或 ID、TMDB 链接导入作品资料，个人评分由作者填写。
 - 后台提供卡片与列表两种管理视图，支持同组拖拽排序。
 - 可设置新增内容默认放在所属分组的开头或末尾。
 

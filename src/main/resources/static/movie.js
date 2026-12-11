@@ -3,7 +3,6 @@
   const API = '/apis/api.showcase.halo.run/v1alpha1';
   const STEAM_API = '/apis/api.steam.timxs.com/v1alpha1';
   const STEAM_CATEGORY = '__steam__';
-  const DEFAULT_THEME_COLOR = '#E96F9D';
   const state = { items: [], categories: [], subcategories: [], templates: [], settings: {}, active: 'all', keyword: '', viewMode: 'card', steamGames: null, steamLoading: false, steamError: '' };
   const commentObservers = new WeakMap();
   const commentPopoverObservers = new WeakMap();
@@ -213,97 +212,13 @@
     update();
   }
 
-  function normalizeHex(value) {
-    let color = String(value || '').trim();
-    if (!color.startsWith('#')) color = `#${color}`;
-    if (/^#[\da-f]{3}$/i.test(color)) color = `#${color[1]}${color[1]}${color[2]}${color[2]}${color[3]}${color[3]}`;
-    return /^#[\da-f]{6}$/i.test(color) ? color.toUpperCase() : DEFAULT_THEME_COLOR;
-  }
-
-  function hexToHsl(hex) {
-    const color = normalizeHex(hex);
-    const r = parseInt(color.slice(1, 3), 16) / 255; const g = parseInt(color.slice(3, 5), 16) / 255; const b = parseInt(color.slice(5, 7), 16) / 255;
-    const max = Math.max(r, g, b); const min = Math.min(r, g, b); const delta = max - min; let h = 0;
-    if (delta) h = max === r ? 60 * (((g - b) / delta) % 6) : max === g ? 60 * ((b - r) / delta + 2) : 60 * ((r - g) / delta + 4);
-    if (h < 0) h += 360;
-    const l = (max + min) / 2; const s = delta ? delta / (1 - Math.abs(2 * l - 1)) : 0;
-    return { h: Math.round(h), s: s * 100, l: l * 100 };
-  }
-
-  function applyThemeColor(value, forcedDark) {
-    const color = normalizeHex(value); const { h, s, l } = hexToHsl(color); const style = document.documentElement.style;
-    const hsl = (saturation, lightness) => `hsl(${h} ${Math.round(saturation)}% ${Math.round(lightness)}%)`;
-    const isDark = typeof forcedDark === 'boolean' ? forcedDark : l < 32; const toneSaturation = s < 8 ? 0 : Math.min(82, s);
-    const accentLightness = l < 10 ? 34 : l > 88 ? 44 : l;
-    const accentBackground = l < 10 || l > 88 ? hsl(Math.max(18, toneSaturation * .55), accentLightness) : color;
-    style.setProperty('--theme-hue', h);
-    style.setProperty('--pink', color);
-    style.setProperty('--accent-bg', accentBackground);
-    style.setProperty('--accent-text', accentLightness > 62 ? '#2D2227' : '#FFFFFF');
-    if (isDark) {
-      style.colorScheme = 'dark';
-      style.setProperty('--pink-deep', hsl(toneSaturation * .5, 76));
-      style.setProperty('--petal', hsl(toneSaturation * .42, 58));
-      style.setProperty('--paper', hsl(toneSaturation * .16, 13));
-      style.setProperty('--ink', hsl(toneSaturation * .08, 96));
-      style.setProperty('--muted', hsl(toneSaturation * .12, 76));
-      style.setProperty('--line', hsl(toneSaturation * .16, 29));
-      style.setProperty('--soft', hsl(toneSaturation * .18, 16));
-      style.setProperty('--hero-start', hsl(toneSaturation * .18, 15));
-      style.setProperty('--hero-end', hsl(toneSaturation * .24, 22));
-      style.setProperty('--cover-start', hsl(toneSaturation * .22, 21));
-      style.setProperty('--dialog-cover', hsl(toneSaturation * .16, 16));
-      style.setProperty('--accent-muted', hsl(toneSaturation * .28, 74));
-      style.setProperty('--page-end', hsl(toneSaturation * .1, 11));
-      style.setProperty('--surface', hsl(toneSaturation * .16, 15));
-      style.setProperty('--surface-glass', `hsl(${h} ${Math.round(toneSaturation * .16)}% 15% / .92)`);
-      style.setProperty('--button-bg', accentBackground);
-      style.setProperty('--button-text', '#FFFFFF');
-      style.setProperty('--orb', `hsl(${h} ${Math.round(toneSaturation * .12)}% 95% / .1)`);
-      style.setProperty('--star-color', hsl(Math.max(16, toneSaturation * .25), 90));
-      style.setProperty('--star-glow', `hsl(${h} ${Math.round(Math.max(16, toneSaturation * .3))}% 88% / .72)`);
-      style.setProperty('--shadow', `0 18px 50px hsl(${h} 12% 5% / .42)`);
-      document.documentElement.dataset.showcaseMode = 'dark';
+  function setupDayNightToggle(themeColor, theme) {
+    const button = $('#day-night-toggle');
+    let isDark = theme.prefersDark(themeColor);
+    const update = () => {
+      theme.applyThemeColor(themeColor, isDark);
       syncCommentTheme();
       window.dispatchEvent(new CustomEvent('showcase-theme-change'));
-      return true;
-    }
-    style.colorScheme = 'light';
-    style.setProperty('--pink-deep', hsl(Math.max(45, s * .76), Math.max(34, Math.min(55, l - 16))));
-    style.setProperty('--petal', hsl(Math.max(68, s), 90));
-    style.setProperty('--paper', hsl(Math.max(30, s * .55), 99));
-    style.setProperty('--ink', hsl(Math.min(24, s * .3), 22));
-    style.setProperty('--muted', hsl(Math.min(25, s * .36), 46));
-    style.setProperty('--line', hsl(Math.min(52, s * .65), 90));
-    style.setProperty('--soft', hsl(Math.max(55, s * .85), 97));
-    style.setProperty('--hero-start', hsl(Math.max(62, s * .9), 95));
-    style.setProperty('--hero-end', hsl(Math.max(58, s * .86), 91));
-    style.setProperty('--cover-start', hsl(Math.max(52, s * .76), 86));
-    style.setProperty('--dialog-cover', hsl(Math.max(42, s * .68), 91));
-    style.setProperty('--accent-muted', hsl(Math.max(34, s * .55), 54));
-    style.setProperty('--page-end', '#FFFFFF');
-    style.setProperty('--surface', '#FFFFFF');
-    style.setProperty('--surface-glass', 'rgba(255,255,255,.88)');
-    style.setProperty('--button-bg', 'var(--ink)');
-    style.setProperty('--button-text', '#FFFFFF');
-    style.setProperty('--star-color', hsl(Math.max(42, s * .62), 55));
-    style.setProperty('--star-glow', `hsl(${h} ${Math.round(Math.max(48, s * .68))}% 62% / .5)`);
-    style.setProperty('--orb', 'rgba(255,255,255,.95)');
-    style.setProperty('--shadow', `0 18px 50px hsl(${h} 42% 42% / .13)`);
-    document.documentElement.dataset.showcaseMode = 'light';
-    syncCommentTheme();
-    window.dispatchEvent(new CustomEvent('showcase-theme-change'));
-    return false;
-  }
-
-  function setupDayNightToggle(themeColor) {
-    const button = $('#day-night-toggle');
-    const defaultDark = hexToHsl(themeColor).l < 32;
-    let savedMode = '';
-    try { savedMode = localStorage.getItem('showcase-color-mode') || ''; } catch (_) {}
-    let isDark = savedMode === 'dark' ? true : savedMode === 'light' ? false : defaultDark;
-    const update = () => {
-      applyThemeColor(themeColor, isDark);
       button.setAttribute('aria-pressed', String(isDark));
       const label = isDark ? '切换到日间模式' : '切换到夜间模式';
       button.setAttribute('aria-label', label);
@@ -452,7 +367,7 @@
       '--halo-cw-muted-3-color': 'var(--soft)',
       '--halo-cw-base-rounded': '14px',
       '--halo-cw-avatar-rounded': '50%',
-      '--halo-cw-base-font-family': '"PingFang SC","Microsoft YaHei",system-ui,sans-serif',
+      '--halo-cw-base-font-family': 'var(--showcase-font)',
       '--halo-cw-base-font-size': '15px',
       '--comment-next-primary-color': 'var(--accent-bg)',
       '--comment-next-primary-hover-color': 'var(--pink-deep)',
@@ -487,7 +402,7 @@
       '--comment-next-control-hover-bg-color': 'var(--soft)',
       '--comment-next-reaction-hover-bg-color': 'var(--soft)',
       '--comment-next-pill-active-bg-color': 'var(--soft)',
-      '--comment-next-font-family': '"PingFang SC","Microsoft YaHei",system-ui,sans-serif',
+      '--comment-next-font-family': 'var(--showcase-font)',
       '--comment-next-radius-lg': '14px'
     };
     const flattenShadow = (root) => {
@@ -1270,7 +1185,9 @@
     const frame = document.createElement('div'); frame.className = 'cover-frame';
     const cover = safeImage(spec.cover);
     if (cover) {
-      const image = document.createElement('img'); image.src = cover; image.alt = `${spec.title || ''}封面`; image.loading = 'lazy';
+      const image = document.createElement('img'); image.src = cover; image.alt = `${spec.title || ''}封面`;
+      image.loading = state.items.indexOf(item) < 8 ? 'eager' : 'lazy';
+      image.decoding = 'async';
       image.addEventListener('error', () => image.replaceWith(placeholder()));
       frame.append(image);
     } else frame.append(placeholder());
@@ -1358,7 +1275,12 @@
     likeButton.addEventListener('keydown', (event) => event.stopPropagation());
     const copy = document.createElement('div'); copy.className = 'card-copy';
     const title = document.createElement('h2'); text(title, spec.title || '未命名');
-    const desc = document.createElement('p'); text(desc, spec.description || spec.impression || '点击看看这份收藏');
+    const review = [spec.impression, spec.customFields?.impression]
+      .find((value) => typeof value === 'string' && value.trim());
+    const summary = review || spec.description;
+    const desc = document.createElement('p');
+    if (review) desc.className = 'card-review';
+    if (typeof summary === 'string') text(desc, summary.trim().replace(/\s+/g, ' '));
     const listMeta = document.createElement('div'); listMeta.className = 'list-card-meta';
     const listHeading = document.createElement('div'); listHeading.className = 'list-card-heading';
     const listCategory = document.createElement('span'); listCategory.className = 'list-card-category'; text(listCategory, `${category?.spec?.icon || '✦'} ${category?.spec?.displayName || '未分类'}`); listHeading.append(title, listCategory);
@@ -1369,7 +1291,9 @@
     listTags.forEach((tag) => { const node = document.createElement('span'); text(node, tag); listMeta.append(node); });
     if (spec.status && isAnimeTemplate(item)) { const node = document.createElement('span'); node.className = 'list-card-status'; text(node, spec.status); listActions.append(node); }
     if (Number(spec.score) > 0) { const node = document.createElement('span'); node.className = 'list-card-score'; text(node, `★ ${Number.isInteger(Number(spec.score)) ? Number(spec.score) : Number(spec.score).toFixed(1)}`); listActions.append(node); }
-    copy.append(listHeading, listMeta, desc); card.append(frame, copy, listActions);
+    copy.append(listHeading, listMeta);
+    if (desc.textContent) copy.append(desc);
+    card.append(frame, copy, listActions);
     card.addEventListener('click', () => openDetail(item));
     card.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDetail(item); } });
     return card;
@@ -1763,12 +1687,34 @@
 
   async function openStartupPermalink() {
     const path = location.pathname.replace(/\/$/, '') || '/movie'; const itemMatch = path.match(/^\/movie\/([^/]+)$/);
-    if (itemMatch) { let name = itemMatch[1]; try { name = decodeURIComponent(name); } catch (_) {} const item = state.items.find((candidate) => candidate.metadata?.name === name); if (item) openDetail(item); return; }
+    if (itemMatch) {
+      let name = itemMatch[1];
+      try { name = decodeURIComponent(name); } catch (_) {}
+      const item = state.items.find(candidate => candidate.metadata?.name === name);
+      if (item) {
+        openDetail(item);
+        await prepareTextFont(window.showcaseTheme, [dialog]);
+      }
+      return;
+    }
     if (path !== '/movie' || !location.hash || state.settings.commentType !== 'twikoo' || !state.settings.twikooEnvId) return;
     const commentId = location.hash.slice(1); try { const response = await fetch(state.settings.twikooEnvId,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({event:'GET_RECENT_COMMENTS',includeReply:true,pageSize:100})}); if(!response.ok)return; const result=await response.json(); const comment=(Array.isArray(result?.data)?result.data:[]).find((candidate)=>String(candidate?.id||'')===commentId); const match=comment?.url && new URL(comment.url,location.origin).pathname.match(/^\/movie\/([^/]+)$/); if(match){ let name=decodeURIComponent(match[1]); const item=state.items.find((candidate)=>candidate.metadata?.name===name); if(item)openDetail(item); } } catch (_) {}
   }
 
-  Promise.all([loadPublicCatalog(), get('/public/v1/page')]).then(([catalog, settings]) => {
+  async function prepareTextFont(theme, sections) {
+    if (!document.documentElement.classList.contains('showcase-wenkai')) return;
+    sections.forEach(section => { section.dataset.showcaseFontPending = ''; });
+    const ready = await theme.loadWenKai(sections.map(section => section.textContent).join(' '));
+    for (const section of sections) {
+      if (!ready) section.classList.add('showcase-font-fallback');
+      delete section.dataset.showcaseFontPending;
+    }
+  }
+
+  // Older theme overrides may only load movie.js.
+  const themeReady = window.showcaseTheme
+    ?? import('/plugins/showcase/assets/static/movie-theme.js?v=1.7.5-xhalo.3').then(() => window.showcaseTheme);
+  Promise.all([loadPublicCatalog(), get('/public/v1/page'), themeReady]).then(async ([catalog, settings, theme]) => {
     const publicData = adaptPublicCatalog(catalog);
     state.items = publicData.items; state.categories = publicData.categories; state.subcategories = publicData.subcategories; state.templates = publicData.templates || []; state.settings = settings || {};
     const currentType = settings?.commentType || 'halo';
@@ -1783,7 +1729,7 @@
     } catch (_) {}
     setupSettingsChangeWatcher(currentType);
     if (currentType === 'halo') setupNativeCommentTopLayers();
-    setupDayNightToggle(settings.themeColor);
+    setupDayNightToggle(document.documentElement.dataset.showcaseThemeColor || settings.themeColor, theme);
     applySiteIdentity(settings);
     applyPageEffect(settings);
     applyHeroGif(settings);
@@ -1791,10 +1737,21 @@
     applySignature(settings);
     setupComments(settings);
     applyVisitorStats(settings);
-    text($('#page-title'), settings.pageTitle); text($('#page-subtitle'), settings.subtitle); text($('#owner-text'), settings.ownerText);
+    text($('#page-title'), settings.pageTitle);
+    for (const [selector, value] of [['#page-subtitle', settings.subtitle], ['#owner-text', settings.ownerText]]) {
+      const element = $(selector);
+      text(element, value);
+      element.hidden = !value;
+    }
     document.title = `${settings.pageTitle || '我的展示架'} - ${settings.siteName || '展示架'}`;
-    text($('#item-count'), state.items.length); text($('#category-count'), state.categories.length + (settings.steamEnabled === true ? 1 : 0));
-    $('#loading').remove(); renderTabs(); renderCards(); openStartupPermalink();
+    text($('#item-count'), String(state.items.length));
+    text($('#category-count'), String(state.categories.length + (settings.steamEnabled === true ? 1 : 0)));
+    document.querySelectorAll('[data-catalog-count]').forEach(element => { element.hidden = false; });
+    renderTabs();
+    renderCards();
+    await prepareTextFont(theme, [tabs, grid, empty]);
+    $('#loading').remove();
+    openStartupPermalink();
   }).catch((error) => {
     console.error('[Showcase]', error); $('#loading').remove(); empty.hidden = false;
     text(empty.querySelector('h2'), '展示架暂时没有打开'); text(empty.querySelector('p'), '请稍后刷新页面再试。');

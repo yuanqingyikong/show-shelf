@@ -1,6 +1,6 @@
 (function injectShowcaseStylesheet() {
   try {
-    var href = '/plugins/showcase/assets/console/style.css?v=1.7.0';
+    var href = '/plugins/showcase/assets/console/style.css?v=1.7.5-xhalo.5';
     var existing = document.querySelector('link[data-sc-stylesheet]');
     if (!existing) {
       var link = document.createElement('link');
@@ -38,6 +38,77 @@
   const { h, onMounted, onBeforeUnmount, markRaw, ref, resolveComponent, nextTick, Fragment } = window.Vue;
   const API = '/apis/api.showcase.halo.run/v1alpha1';
   const DEFAULT_THEME_COLOR = '#E96F9D';
+
+
+  function findBilibiliWatchLink(value) {
+    const links = String(value || '').match(/https?:\/\/[^\s，。！？《》【】<>"']+/gi) || [];
+    for (const link of links) {
+      let url;
+      try { url = new URL(link.replace(/[),.;\]）]+$/, '')); } catch { continue; }
+      if (url.username || url.password) continue;
+      const host = url.hostname;
+      if (host === 'b23.tv' && /^\/[\w-]+\/?$/.test(url.pathname)) return url.href;
+      if (['www.bilibili.com', 'bilibili.com', 'm.bilibili.com'].includes(host)
+        && /^\/(?:[a-z]{2,3}(?:-[a-z]{2,8})?\/)?(?:video|bangumi\/(?:play|media))\/[\w-]+\/?$/i.test(url.pathname)) return url.href;
+    }
+    return '';
+  }
+
+  function parseSubjectSource(value) {
+    const input = String(value || '').trim();
+    if (/^\d+$/.test(input)) return { provider: 'bgm', id: input };
+
+    let url;
+    try { url = new URL(input); } catch { return null; }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    const host = url.hostname.replace(/^www\./, '');
+    if (['bgm.tv', 'bangumi.tv', 'chii.in'].includes(host)) {
+      const match = url.pathname.match(/^\/subject\/(\d+)(?:\/|$)/);
+      if (match) return { provider: 'bgm', id: match[1] };
+    } else if (host === 'themoviedb.org') {
+      const match = url.pathname.match(/^\/(movie|tv)\/(\d+)(?:[-/]|$)/);
+      if (match) return { provider: 'tmdb', type: match[1], id: match[2] };
+    }
+    return null;
+  }
+
+  async function fetchSubjectDetails(subject, key) {
+    const isBangumi = subject.provider === 'bgm';
+    const sourceName = isBangumi ? 'Bangumi' : 'TMDB';
+    const endpoint = isBangumi
+      ? 'https://api.bgm.tv/v0/subjects/' + subject.id
+      : 'https://api.themoviedb.org/3/' + subject.type + '/' + subject.id + '?api_key=' + encodeURIComponent(key) + '&language=zh-CN';
+    const response = await fetch(endpoint, { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(sourceName + ' 返回错误状态 ' + response.status);
+    const data = await response.json();
+    const names = isBangumi ? data.tags : data.genres;
+    const tags = (Array.isArray(names) ? names : [])
+      .map((item) => String(typeof item === 'string' ? item : item?.name || '').trim())
+      .filter((item) => item && (!isBangumi || !['TV', '日本', '日本动画'].includes(item))).slice(0, 6);
+
+    return {
+      title: isBangumi ? data.name_cn || data.name : data.title || data.name,
+      cover: isBangumi
+        ? data.images?.large || data.images?.common || data.images?.medium || data.images?.small
+        : data.poster_path ? 'https://image.tmdb.org/t/p/w500' + data.poster_path : '',
+      description: isBangumi ? data.summary : data.overview,
+      tags: tags.join(', '),
+      externalUrl: isBangumi ? 'https://bgm.tv/subject/' + subject.id : 'https://www.themoviedb.org/' + subject.type + '/' + subject.id
+    };
+  }
+
+  function fillMissingSubjectFields(form, details) {
+    let filled = 0;
+    for (const name of ['title', 'cover', 'description', 'tags', 'externalUrl']) {
+      const field = form.elements.namedItem(name);
+      const value = details[name]?.trim();
+      if (field && value && !field.value.trim()) {
+        field.value = field.maxLength > 0 ? value.slice(0, field.maxLength) : value;
+        filled += 1;
+      }
+    }
+    return filled;
+  }
 
   /**
    * The three template fields that hook into the public card renderer. They
@@ -80,6 +151,7 @@
     setup() {
       let root;
       let alive = true;
+      const biliPosterUploads = new Map();
       const AttachmentSelectorModal = resolveComponent('AttachmentSelectorModal');
       const attachmentSelectorOpen = ref(false);
       const attachmentSelectorTarget = ref('');
@@ -372,7 +444,7 @@
           <label><span>页面副标题</span><textarea name="subtitle" maxlength="180" rows="3" ${canManage ? '' : 'disabled'}>${esc(s.subtitle)}</textarea></label>
            <label><span>统计区小句子</span><input name="ownerText" maxlength="180" value="${esc(s.ownerText)}" ${canManage ? '' : 'disabled'}></label>
            <div class="sc-signature-settings"><div><strong>英文个性签名</strong><small>显示在展示页面右下方，并使用 SVG 路径绘制动画。</small></div><label class="sc-effect-switch"><input name="signatureEnabled" type="checkbox" ${s.signatureEnabled !== false ? 'checked' : ''} ${canManage ? '' : 'disabled'}><span>${s.signatureEnabled !== false ? '已开启' : '已关闭'}</span></label><label><span>签名文字</span><input name="signatureText" maxlength="240" value="${esc(s.signatureText || 'Keep discovering beautiful stories')}" ${canManage ? '' : 'disabled'}></label></div>
-          <div class="sc-theme-color" style="--sc-selected-color:${themeColor}"><div class="sc-color-preview"><span>前台整体主题色</span><strong>${themeColor}</strong><small>标题点缀、按钮、背景和卡片会自动生成协调配色</small></div><div class="sc-color-fields">
+          <div class="sc-theme-color" style="--sc-selected-color:${themeColor}"><div class="sc-color-preview"><span>前台整体主题色</span><strong>${themeColor}</strong><small>启用 Sakura · xhalo 时公开页面跟随主题基色，其他主题使用此配色</small></div><div class="sc-color-fields">
           <label class="sc-color-picker"><span>颜色选择器</span><input id="sc-theme-picker" type="color" value="${themeColor}" ${canManage ? '' : 'disabled'}></label>
           <label class="sc-hue-range"><span>色相滑块 <output id="sc-theme-hue-output">${hue}°</output></span><input id="sc-theme-hue" type="range" min="0" max="359" step="1" value="${hue}" ${canManage ? '' : 'disabled'}></label>
           <label><span>十六进制颜色码</span><input id="sc-theme-hex" name="themeColor" value="${themeColor}" maxlength="7" pattern="#[0-9A-Fa-f]{6}" placeholder="#E96F9D" ${canManage ? '' : 'disabled'} required></label>
@@ -468,25 +540,95 @@
       }
 
       function itemModalHtml() {
-        if (!state.itemDraft) return '';
-        // Preserve an intentionally empty watch status in the editor. A legacy
-        // field fallback used to display "已看完" whenever the value was empty.
-        if (!String(state.itemDraft.status || '').trim()) state.itemDraft.status = ' ';
-        const d = state.itemDraft; const categoryOptions = state.categories.map((category) => `<option value="${esc(category.metadata.name)}" ${d.category === category.metadata.name ? 'selected' : ''}>${esc(category.spec.icon || '')} ${esc(category.spec.displayName)}</option>`).join(''); const subcategoryOptions = state.subcategories.filter((x) => x.spec?.category === d.category).map((x) => `<option value="${esc(x.metadata.name)}" ${d.subcategory === x.metadata.name ? 'selected' : ''}>${esc(x.spec.icon || '✦')} ${esc(x.spec.displayName)}</option>`).join('');
-        // Decide whether the current item belongs to the standard (动漫影视) template.
-        // The Bangumi "one-click fill" importer is only relevant for 动漫影视 items, so we
-        // suppress it for other templates to avoid confusion.
+        const d = state.itemDraft;
+        if (!d || state.templateDraft?._picker) return '';
+
+        const categoryOptions = state.categories.map((category) =>
+          '<option value="' + esc(category.metadata.name) + '"' + (d.category === category.metadata.name ? ' selected' : '') + '>'
+          + esc(category.spec.icon || '') + ' ' + esc(category.spec.displayName) + '</option>').join('');
+        const subcategoryOptions = state.subcategories.filter((item) => item.spec?.category === d.category).map((item) =>
+          '<option value="' + esc(item.metadata.name) + '"' + (d.subcategory === item.metadata.name ? ' selected' : '') + '>'
+          + esc(item.spec.icon || '✦') + ' ' + esc(item.spec.displayName) + '</option>').join('');
         const currentCategory = state.categories.find((item) => item.metadata.name === d.category);
-        const effectiveTemplateName = d.template || (currentCategory && currentCategory.spec && currentCategory.spec.template) || '';
-        const isStandardTemplate = !effectiveTemplateName || effectiveTemplateName === 'standard' || effectiveTemplateName === 'preset-standard';
-        const bgmImporterHtml = isStandardTemplate ? `<div class="sc-bgm-importer"><label><span>解析 Bangumi (bgm.tv)</span><div class="sc-bgm-row"><input id="sc-bgm-url" type="text" placeholder="链接或 ID，如 https://bgm.tv/subject/…" autocomplete="off"><button type="button" class="sc-bgm-btn" data-action="parse-bgm">一键填入</button></div></label><small class="sc-field-help">粘贴条目链接或数字 ID，一键自动填入封面、标题、评分、简介及标签。</small></div>` : '';
-        const tmdbImporterHtml = isStandardTemplate ? `<div class="sc-bgm-importer sc-tmdb-importer"><label><span>解析 TMDB (themoviedb.org)</span><div class="sc-bgm-row"><input id="sc-tmdb-url" type="text" placeholder="链接，如 https://www.themoviedb.org/movie/12345" autocomplete="off"><button type="button" class="sc-bgm-btn" data-action="parse-tmdb">一键填入</button></div></label><small class="sc-field-help">粘贴电影 (movie) 或剧集 (tv) 链接，一键填入封面、标题、评分、简介及标签。需先在“后台设置”填写 TMDB API Key。</small></div>` : '';
-        return `<div class="sc-modal${attachmentSelectorOpen.value ? ' sc-modal-behind' : ''}" role="dialog" aria-modal="true" aria-label="${d._name ? '编辑展示内容' : '添加展示内容'}"><div class="sc-modal-card wide"><header><div><small>CONTENT EDITOR</small><h2>${d._name ? '编辑展示内容' : '添加展示内容'}</h2></div><button type="button" data-action="close-modal">×</button></header>
-          <form id="sc-item-form"><input type="hidden" name="priority" value="${esc(d.priority ?? 0)}"><div class="sc-form-grid"><div class="sc-cover-editor"><div class="sc-preview">${d.cover ? `<img src="${esc(d.cover)}" alt="封面预览">` : '<span>🌸<small>封面预览</small></span>'}</div><div class="sc-cover-actions"><button type="button" class="sc-upload" data-action="select-cover">从 Halo 附件库选择</button>${d.cover ? '<button type="button" class="sc-clear-cover" data-action="clear-cover">清除封面</button>' : ''}</div><label><span>或粘贴封面 URL</span><input id="sc-cover-url" name="cover" value="${esc(d.cover)}" placeholder="https://…"></label>${bgmImporterHtml}${tmdbImporterHtml}</div>
-          <div class="sc-fields"><label><span>标题 *</span><input name="title" maxlength="120" value="${esc(d.title)}" required autofocus></label><div class="sc-two"><label><span>分类 *</span><select name="category" required>${categoryOptions}</select></label><label><span>二级标题</span><select name="subcategory"><option value="">默认区域</option>${subcategoryOptions}</select></label></div><div class="sc-template-fields-host" data-template-host></div><label class="sc-likes-field"><span>点赞数量</span><input name="likes" type="number" min="0" max="2147483647" step="1" inputmode="numeric" value="${esc(d.likes || 0)}"><small class="sc-field-help">可手动调整前台点赞累计数量，访客点赞后会继续在此基础上累加。</small></label><div class="sc-standard-fields" data-standard-fields><div class="sc-two"><label><span>观看状态</span><input name="status" maxlength="30" value="${esc(d.status || '已看完')}"></label><label class="sc-score-field"><span>个人评分（0-10）</span><input class="sc-score-input" name="score" type="number" min="0" max="10" step="0.1" inputmode="decimal" value="${esc(d.score ?? 0)}" placeholder="例如：9.6"><small class="sc-field-help">支持输入一位小数，例如 9.6。</small></label></div>
-          <label><span>作品简介</span><textarea name="description" rows="4" maxlength="3000">${esc(d.description)}</textarea></label><label><span>观看后感受</span><textarea name="impression" rows="5" maxlength="5000" placeholder="记录触动你的台词、人物或片段…">${esc(d.impression)}</textarea></label>
-          <label><span>观看链接（选填）</span><input name="watchUrl" type="url" maxlength="2000" value="${esc(d.watchUrl)}" placeholder="https://…"><small class="sc-field-help">填写后，详情中会显示“去观看”按钮；留空则不显示该按钮。</small></label><label><span>其他链接（选填）</span><input name="externalUrl" type="url" maxlength="2000" value="${esc(d.externalUrl || '')}" placeholder="https://…"><small class="sc-field-help">填写后，详情中显示一个受主题色控制的“打开其他链接”卡片。</small></label><label><span>封面标签（可选）</span><input name="tags" maxlength="180" value="${esc((d.tags || []).slice(0, 6).join(', '))}" placeholder="例如：治愈、校园、恋爱"><small class="sc-field-help">多个标签用逗号分隔，最多填写 6 个。默认和大尺寸每行显示 3 个；电脑端六列只显示最前面 2 个且每行 1 个，手机端六列不显示封面标签。</small></label></div><label class="sc-check"><input name="published" type="checkbox" ${d.published !== false ? 'checked' : ''}><span>发布到前台 /movie</span></label></div></div>
-          <footer><button type="button" class="sc-secondary" data-action="close-modal">取消</button><button type="submit" class="sc-primary" ${state.saving ? 'disabled' : ''}>${state.saving ? '保存中…' : '保存内容'}</button></footer></form></div></div>`;
+        const template = d.template || currentCategory?.spec?.template;
+        const isStandard = !template || template === 'standard' || template === 'preset-standard';
+        const heading = d._name ? '编辑展示内容' : '添加展示内容';
+        return `<div class="sc-modal${attachmentSelectorOpen.value ? ' sc-modal-behind' : ''}" role="dialog" aria-modal="true" aria-labelledby="sc-item-dialog-title">
+          <div class="sc-modal-card sc-item-modal">
+            <header>
+              <h2 id="sc-item-dialog-title">${heading}</h2>
+              <button type="button" data-action="close-modal" aria-label="关闭">×</button>
+            </header>
+            <form id="sc-item-form">
+              <input type="hidden" name="priority" value="${esc(d.priority ?? 0)}">
+              <div class="sc-form-grid">
+                <div class="sc-cover-editor">
+                  <div class="sc-preview">${d.cover ? '<img src="' + esc(d.cover) + '" alt="封面预览">' : '<span>🌸<small>暂无封面</small></span>'}</div>
+                  <div class="sc-cover-actions">
+                    <button type="button" class="sc-upload" data-action="select-cover">选择封面</button>
+                    <button type="button" class="sc-clear-cover" data-action="clear-cover" ${d.cover ? '' : 'hidden'}>清除</button>
+                  </div>
+                </div>
+                <div class="sc-fields">
+                  <div class="sc-item-title-fields">
+                    <label><span>标题 *</span><input name="title" maxlength="120" value="${esc(d.title)}" required autofocus></label>
+                    <label><span>分类 *</span><select name="category" required>${categoryOptions}</select></label>
+                  </div>
+                  <div class="sc-template-fields-host" data-template-host></div>
+                  <div class="sc-standard-fields" data-standard-fields>
+                    <div class="sc-two">
+                      <label><span>观看状态</span><input name="status" list="sc-watch-statuses" maxlength="30" value="${esc(d.status || '')}" placeholder="可选"></label>
+                      <datalist id="sc-watch-statuses"><option value="想看"><option value="在看"><option value="已看完"><option value="搁置"></datalist>
+                      <label><span>个人评分（0–10）</span><input name="score" type="number" min="0" max="10" step="0.1" inputmode="decimal" value="${Number(d.score) > 0 ? esc(d.score) : ''}" placeholder="未评分"></label>
+                    </div>
+                    <label><span>观看链接</span><input name="watchUrl" type="url" maxlength="2000" value="${esc(d.watchUrl)}" placeholder="可粘贴 B 站番剧或视频链接"></label>
+                    <p id="sc-bili-import-status" class="sc-field-help" role="status" hidden></p>
+                    <label><span>我的短评</span><textarea name="impression" rows="3" maxlength="5000" placeholder="用一句话记下感想">${esc(d.impression)}</textarea></label>
+                  </div>
+                </div>
+              </div>
+              ${isStandard ? `<details class="sc-item-fold" data-item-section="import" ${d._openSections?.includes('import') ? 'open' : ''}>
+                <summary>导入作品资料 <span>可选</span></summary>
+                <div class="sc-item-fold-body">
+                  <label for="sc-import-source"><span>Bangumi / TMDB 作品链接</span></label>
+                  <div class="sc-import-row">
+                    <input id="sc-import-source" type="text" autocomplete="off" maxlength="500" value="${esc(d._importSource || '')}" placeholder="粘贴作品链接或 Bangumi 数字 ID">
+                    <button type="button" class="sc-secondary" data-action="import-subject">填入资料</button>
+                  </div>
+                  <small class="sc-field-help">仅补齐空白资料。TMDB 需要在后台设置中填写 API Key。</small>
+                </div>
+              </details>` : ''}
+              <details class="sc-item-fold" data-item-section="details" ${d._openSections?.includes('details') ? 'open' : ''}>
+                <summary>更多资料</summary>
+                <div class="sc-item-fold-body">
+                  <div class="sc-two">
+                    <label><span>封面 URL</span><input id="sc-cover-url" name="cover" value="${esc(d.cover)}" placeholder="https://…"></label>
+                    <label><span>二级标题</span><select name="subcategory"><option value="">默认区域</option>${subcategoryOptions}</select></label>
+                  </div>
+                  <div class="sc-item-work-details" data-work-details ${isStandard ? '' : 'hidden'}>
+                    <label><span>作品简介</span><textarea name="description" rows="3" maxlength="3000">${esc(d.description)}</textarea></label>
+                    <label><span>标签</span><input name="tags" maxlength="180" value="${esc((d.tags || []).slice(0, 6).join(', '))}" placeholder="最多 6 个，用逗号分隔"></label>
+                    <label><span>资料来源 / 其他链接</span><input name="externalUrl" type="url" maxlength="2000" value="${esc(d.externalUrl)}" placeholder="https://…"></label>
+                  </div>
+                  ${!d._name && state.templates.length ? '<button type="button" class="sc-secondary sc-item-template-button" data-action="choose-item-template">更换录入模板</button>' : ''}
+                </div>
+              </details>
+              <details class="sc-item-fold" data-item-section="management" ${d._openSections?.includes('management') ? 'open' : ''}>
+                <summary>管理选项</summary>
+                <div class="sc-item-fold-body">
+                  <label><span>点赞数量</span><input name="likes" type="number" min="0" max="2147483647" step="1" inputmode="numeric" value="${esc(d.likes || 0)}"></label>
+                </div>
+              </details>
+              <footer>
+                <label class="sc-check"><input name="published" type="checkbox" ${d.published !== false ? 'checked' : ''}><span>发布到前台</span></label>
+                <div class="sc-item-actions">
+                  <button type="button" class="sc-secondary" data-action="close-modal">取消</button>
+                  <button type="submit" class="sc-primary" ${state.saving ? 'disabled' : ''}>${state.saving ? '保存中…' : '保存内容'}</button>
+                </div>
+              </footer>
+            </form>
+          </div>
+        </div>`;
       }
 
       function categoryModalHtml() {
@@ -652,18 +794,25 @@
           if (state.itemDraft) state.itemDraft.cover = event.target.value;
           updateCoverPreview(event.target.value);
         });
-        root.querySelector('#sc-bgm-url')?.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') {
+        const watchUrl = root.querySelector('#sc-item-form [name="watchUrl"]');
+        watchUrl?.addEventListener('paste', (event) => {
+          const url = findBilibiliWatchLink(event.clipboardData?.getData('text/plain'));
+          if (!url) return;
+          event.preventDefault();
+          watchUrl.value = url;
+          importBilibili(watchUrl);
+        });
+        watchUrl?.addEventListener('change', () => importBilibili(watchUrl));
+        root.querySelector('#sc-import-source')?.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && !event.isComposing) {
             event.preventDefault();
-            parseBgmSubject();
+            importSubject();
           }
         });
-        root.querySelector('#sc-tmdb-url')?.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            parseTmdbSubject();
-          }
-        });
+        root.querySelector('#sc-item-form')?.addEventListener('invalid', (event) => {
+          const section = event.target.closest('.sc-item-fold');
+          if (section) section.open = true;
+        }, true);
         root.querySelector('#sc-item-form select[name="category"]')?.addEventListener('change', (event) => {
           if (!state.itemDraft) return;
           syncItemDraftFromForm();
@@ -987,6 +1136,11 @@
           if (pending) await remove(pending.path, pending.successMessage);
           return;
         }
+        if (name === 'close-modal' && state.templateDraft?._picker && state.itemDraft) {
+          state.templateDraft = null;
+          render();
+          return;
+        }
         if (name === 'close-modal') { attachmentSelectorOpen.value = false; attachmentSelectorTarget.value = ''; state.saving = false; state.itemDraft = null; state.categoryDraft = null; state.subcategoryDraft = null; state.templateDraft = null; render(); return; }
         if (name === 'select-cover') { syncItemDraftFromForm(); attachmentSelectorTarget.value = 'cover'; attachmentSelectorOpen.value = true; await nextTick(); render(); return; }
         if (name === 'select-hero-gif') { attachmentSelectorTarget.value = 'hero-gif'; attachmentSelectorOpen.value = true; await nextTick(); render(); return; }
@@ -1016,8 +1170,13 @@
           render();
           return;
         }
-        if (name === 'parse-bgm') { await parseBgmSubject(); return; }
-        if (name === 'parse-tmdb') { await parseTmdbSubject(); return; }
+        if (name === 'import-subject') { await importSubject(); return; }
+        if (name === 'choose-item-template') {
+          syncItemDraftFromForm();
+          state.templateDraft = { _picker: true, _targetCategory: state.itemDraft.category };
+          render();
+          return;
+        }
         if (name === 'new-item') {
           attachmentSelectorOpen.value = false;
           state.saving = false;
@@ -1027,12 +1186,6 @@
             : state.categories[0].metadata.name;
           const targetCategoryObj = state.categories.find((c) => c.metadata.name === targetCategory);
           const inheritedTemplate = targetCategoryObj?.spec?.template;
-          const shouldPickTemplate = !inheritedTemplate || inheritedTemplate === 'standard' || inheritedTemplate === '';
-          if (shouldPickTemplate && state.templates.length) {
-            state.templateDraft = { _picker: true, _targetCategory: targetCategory };
-            render();
-            return;
-          }
           state.itemDraft = {
             title: '', category: targetCategory, subcategory: '', cover: '', description: '', impression: '',
             watchUrl: '', externalUrl: '', tags: [], status: '', score: 0, likes: 0,
@@ -1042,16 +1195,9 @@
           render();
           return;
         }
-        if (name === 'pick-template') {
-          const targetCategory = state.templateDraft?._targetCategory;
-          const templateName = objectName;
+        if (name === 'pick-template' && state.itemDraft) {
           state.templateDraft = null;
-          state.itemDraft = {
-            title: '', category: targetCategory || (state.categories[0] && state.categories[0].metadata.name), subcategory: '', cover: '', description: '', impression: '',
-            watchUrl: '', externalUrl: '', tags: [], status: '已看完', score: 0, likes: 0,
-            template: templateName === 'standard' ? '' : templateName,
-            priority: nextItemPriority(targetCategory, ''), published: true
-          };
+          state.itemDraft.template = objectName;
           render();
           return;
         }
@@ -1094,13 +1240,18 @@
         const formElement = root.querySelector('#sc-item-form');
         if (!formElement || !state.itemDraft) return;
         const form = new FormData(formElement);
-        const name = state.itemDraft._name;
         state.itemDraft = {
+          ...state.itemDraft,
+          _openSections: [...formElement.querySelectorAll('[data-item-section][open]')].map((section) => section.dataset.itemSection),
+          _importSource: formElement.querySelector('#sc-import-source')?.value || '',
           title: form.get('title'), category: form.get('category'), subcategory: form.get('subcategory'), cover: form.get('cover'),
           status: form.get('status'), score: Number(form.get('score') || 0), likes: Number(form.get('likes') || 0),
           priority: form.get('priority') !== null && form.get('priority') !== '' ? Number(form.get('priority')) : Number(state.itemDraft.priority ?? 0), description: form.get('description'),
           impression: form.get('impression'), watchUrl: form.get('watchUrl'), externalUrl: form.get('externalUrl'), tags: String(form.get('tags') || '').split(/[,，、\n]/).map((tag) => tag.trim()).filter(Boolean).slice(0, 6),
-          published: form.get('published') === 'on', customFields: Object.fromEntries([...form.entries()].filter(([key]) => key.startsWith('custom_')).map(([key,value]) => [key.slice(7), String(value)])), _name: name
+          published: form.get('published') === 'on', customFields: {
+            ...state.itemDraft.customFields,
+            ...Object.fromEntries([...form.entries()].filter(([key]) => key.startsWith('custom_')).map(([key, value]) => [key.slice(7), String(value)]))
+          }
         };
       }
 
@@ -1175,11 +1326,13 @@
       function updateCoverPreview(url) {
         const preview = root.querySelector('.sc-preview');
         if (!preview) return;
+        const clearButton = root.querySelector('[data-action="clear-cover"]');
+        if (clearButton) clearButton.hidden = !String(url || '').trim();
         const showPlaceholder = () => {
           const wrapper = document.createElement('span');
           wrapper.append(document.createTextNode('🌸'));
           const label = document.createElement('small');
-          label.textContent = '封面预览';
+          label.textContent = '暂无封面';
           wrapper.append(label);
           preview.replaceChildren(wrapper);
         };
@@ -1194,161 +1347,146 @@
         preview.replaceChildren(image);
       }
 
-      async function parseBgmSubject() {
-        const input = root.querySelector('#sc-bgm-url');
-        const btn = root.querySelector('[data-action="parse-bgm"]');
-        const raw = String(input?.value || '').trim();
-        if (!raw) {
-          notify('warning', '请先输入 bgm.tv 条目链接或数字 ID');
-          input?.focus();
-          return;
-        }
-        const match = raw.match(/(?:subject\/|^)(\d+)/);
-        if (!match) {
-          notify('warning', '未识别到有效的条目 ID，例如：https://bgm.tv/subject/364450');
-          return;
-        }
-        const subjectId = match[1];
-        if (btn) {
-          btn.disabled = true;
-          btn.textContent = '解析中…';
-        }
-        try {
-          const res = await fetch(`https://api.bgm.tv/v0/subjects/${subjectId}`);
-          if (!res.ok) {
-            throw new Error(`Bangumi 返回错误状态 ${res.status}`);
-          }
-          const data = await res.json();
-          const title = data.name_cn || data.name || '';
-          const cover = data.images?.large || data.images?.common || data.images?.medium || data.images?.small || '';
-          const score = data.rating?.score ? Number(data.rating.score).toFixed(1) : '';
-          const description = data.summary || '';
-          const rawTags = Array.isArray(data.tags) ? data.tags : [];
-          const tags = rawTags
-            .map((t) => (typeof t === 'string' ? t : t?.name || ''))
-            .map((t) => t.trim())
-            .filter((t) => t && !['TV', '日本', '日本动画'].includes(t))
-            .slice(0, 6);
+      function biliAttachmentRequest(method, path, data) {
+        return window.axios({
+          method, data, url: '/apis/api.console.halo.run/v1alpha1/attachments' + path,
+          timeout: 15000, headers: { Accept: 'application/json' }
+        }).then((response) => response.data);
+      }
 
-          const form = root.querySelector('#sc-item-form');
-          if (form) {
-            if (cover) {
-              const coverInput = form.querySelector('#sc-cover-url');
-              if (coverInput) coverInput.value = cover;
-              updateCoverPreview(cover);
+      function attachmentLink(attachment) {
+        return attachment?.status?.permalink || attachment?.metadata?.annotations?.['storage.halo.run/uri'] || '';
+      }
+
+      function saveBilibiliCover(result) {
+        const { cover, policyName, groupName } = result;
+        const key = policyName + '/' + cover.filename;
+        if (!biliPosterUploads.has(key)) {
+          const job = (async () => {
+            const found = await biliAttachmentRequest('get', '?page=1&size=30&keyword=' + encodeURIComponent(cover.filename));
+            const existing = found.items?.find((item) => item.spec?.displayName === cover.filename
+              && item.spec?.policyName === policyName && attachmentLink(item));
+            if (existing) return attachmentLink(existing);
+            const uploaded = await biliAttachmentRequest('post', '/-/upload-from-url', {
+              url: cover.url, filename: cover.filename, policyName, groupName
+            });
+            if (!attachmentLink(uploaded)) throw new Error('附件库未返回封面地址');
+            return attachmentLink(uploaded);
+          })().finally(() => biliPosterUploads.delete(key));
+          biliPosterUploads.set(key, job);
+        }
+        return biliPosterUploads.get(key);
+      }
+
+      async function importBilibili(input) {
+        const url = findBilibiliWatchLink(input.value);
+        const form = input.form;
+        const status = form?.querySelector('#sc-bili-import-status');
+        if (!url || !status || input.dataset.biliImport === url) return;
+        const source = new URL(url);
+        if (source.hostname !== 'b23.tv' && !source.pathname.includes('/bangumi/')) return;
+        const fields = form.elements;
+        if (['title', 'description', 'cover'].every((name) => fields.namedItem(name).value.trim())) return;
+
+        input.value = url;
+        input.dataset.biliImport = url;
+        const current = () => root.querySelector('#sc-item-form') === form
+          && input.dataset.biliImport === url;
+        const currentLink = () => current() && input.value.trim() === url;
+        const submit = form.querySelector('button[type="submit"]');
+        const showStatus = (message) => {
+          status.hidden = false;
+          status.textContent = message;
+        };
+        submit.disabled = true;
+        showStatus('正在读取 B 站番剧资料…');
+        try {
+          const result = await request('post', '/items/import-bilibili', { url });
+          if (!currentLink()) return;
+          fillMissingSubjectFields(form, { title: result.title, description: result.description });
+
+          let coverMessage = '';
+          if (!fields.namedItem('cover').value.trim() && result.cover) {
+            if (result.policyName) {
+              showStatus('资料已填入，正在保存封面…');
+              try {
+                const cover = await saveBilibiliCover(result);
+                if (!currentLink()) return;
+                if (fillMissingSubjectFields(form, { cover })) updateCoverPreview(cover);
+              } catch {
+                coverMessage = '封面未存入附件库，可重新粘贴链接或手动选择封面。';
+                if (current()) delete input.dataset.biliImport;
+              }
+            } else {
+              coverMessage = '没有可用的 Halo 封面存储策略，可手动选择封面。';
             }
-            if (title) {
-              const titleInput = form.querySelector('input[name="title"]');
-              if (titleInput) titleInput.value = title;
-            }
-            if (score) {
-              const scoreInput = form.querySelector('input[name="score"]');
-              if (scoreInput) scoreInput.value = score;
-            }
-            if (description) {
-              const descInput = form.querySelector('textarea[name="description"]');
-              if (descInput) descInput.value = description;
-            }
-            if (tags.length) {
-              const tagsInput = form.querySelector('input[name="tags"]');
-              if (tagsInput) tagsInput.value = tags.join(', ');
-            }
-            const extInput = form.querySelector('input[name="externalUrl"]');
-            if (extInput && (!extInput.value || extInput.value.includes('bgm.tv') || extInput.value.includes('bangumi.tv'))) {
-              extInput.value = `https://bgm.tv/subject/${subjectId}`;
-            }
+          } else if (!result.cover && !fields.namedItem('cover').value.trim()) {
+            coverMessage = '这个页面未提供可用的封面，可手动选择。';
           }
-          syncItemDraftFromForm();
-          notify('success', `已成功解析并填入《${title || subjectId}》`);
-        } catch (err) {
-          notify('error', `解析失败：${err.message || '网络或接口异常'}`);
+          if (root.querySelector('#sc-item-form') === form && input.value.trim() === url) {
+            syncItemDraftFromForm();
+            showStatus('已补齐 B 站资料。' + coverMessage);
+          }
+        } catch (error) {
+          if (currentLink()) {
+            const detail = error?.response?.data?.detail || error?.response?.data?.message;
+            showStatus(typeof detail === 'string' && detail.includes('B 站')
+              ? detail : '暂时读不到 B 站番剧资料。可换成番剧详情页链接，或继续手填。');
+          }
+          if (current()) delete input.dataset.biliImport;
         } finally {
-          if (btn) {
-            btn.disabled = false;
-            btn.textContent = '一键填入';
+          if (root.querySelector('#sc-item-form') === form
+            && (!input.dataset.biliImport || input.dataset.biliImport === url)) {
+            submit.disabled = state.saving;
+            if (input.value.trim() !== url) status.hidden = true;
           }
         }
       }
 
-      async function parseTmdbSubject() {
-        const input = root.querySelector('#sc-tmdb-url');
-        const btn = root.querySelector('[data-action="parse-tmdb"]');
-        const raw = String(input?.value || '').trim();
-        if (!raw) {
-          notify('warning', '请先输入 TMDB 链接，如 https://www.themoviedb.org/movie/12345');
-          input?.focus();
+      async function importSubject() {
+        const form = root.querySelector('#sc-item-form');
+        const input = form?.querySelector('#sc-import-source');
+        const button = form?.querySelector('[data-action="import-subject"]');
+        if (!button || button.disabled) return;
+        const subject = parseSubjectSource(input.value);
+        if (!subject) {
+          notify('warning', '请输入 Bangumi 条目链接或数字 ID，或 TMDB 电影、剧集链接');
+          input.focus();
           return;
         }
-        const match = raw.match(/(movie|tv)\/(\d+)/);
-        if (!match) {
-          notify('warning', '未识别到有效的 TMDB 链接，请粘贴 movie 或 tv 链接，如 https://www.themoviedb.org/movie/12345');
-          return;
-        }
-        const type = match[1];
-        const id = match[2];
-        const key = String(state.settings.tmdbApiKey || '').trim();
-        if (!key) {
-          notify('warning', '请先在“后台设置”中填写 TMDB API Key');
-          return;
-        }
-        if (btn) {
-          btn.disabled = true;
-          btn.textContent = '解析中…';
-        }
-        try {
-          const res = await fetch(`https://api.themoviedb.org/3/${type}/${id}?api_key=${encodeURIComponent(key)}&language=zh-CN`);
-          if (!res.ok) {
-            throw new Error(`TMDB 返回错误状态 ${res.status}`);
-          }
-          const data = await res.json();
-          const title = data.title || data.name || '';
-          const cover = data.poster_path ? `https://image.tmdb.org/t/p/original${data.poster_path}` : '';
-          const score = Number(data.vote_average) > 0 ? Number(data.vote_average).toFixed(1) : '';
-          const description = data.overview || '';
-          const tags = Array.isArray(data.genres) ? data.genres.map((g) => g.name).filter(Boolean).slice(0, 6) : [];
 
-          const form = root.querySelector('#sc-item-form');
-          if (form) {
-            if (cover) {
-              const coverInput = form.querySelector('#sc-cover-url');
-              if (coverInput) coverInput.value = cover;
-              updateCoverPreview(cover);
-            }
-            if (title) {
-              const titleInput = form.querySelector('input[name="title"]');
-              if (titleInput) titleInput.value = title;
-            }
-            if (score) {
-              const scoreInput = form.querySelector('input[name="score"]');
-              if (scoreInput) scoreInput.value = score;
-            }
-            if (description) {
-              const descInput = form.querySelector('textarea[name="description"]');
-              if (descInput) descInput.value = description;
-            }
-            if (tags.length) {
-              const tagsInput = form.querySelector('input[name="tags"]');
-              if (tagsInput) tagsInput.value = tags.join(', ');
-            }
-            const extInput = form.querySelector('input[name="externalUrl"]');
-            if (extInput && (!extInput.value || extInput.value.includes('themoviedb.org'))) {
-              extInput.value = `https://www.themoviedb.org/${type}/${id}`;
-            }
+        const key = String(state.settings.tmdbApiKey || '').trim();
+        if (subject.provider === 'tmdb' && !key) {
+          notify('warning', '请先在后台设置中填写 TMDB API Key');
+          return;
+        }
+
+        button.disabled = true;
+        button.textContent = '导入中…';
+        try {
+          const result = await fetchSubjectDetails(subject, key);
+          if (root.querySelector('#sc-item-form') !== form) return;
+          const count = fillMissingSubjectFields(form, result);
+          if (count) {
+            updateCoverPreview(form.elements.namedItem('cover').value);
+            syncItemDraftFromForm();
+            notify('success', '作品资料已填入');
+          } else {
+            notify('info', '没有可补充的空白资料');
           }
-          syncItemDraftFromForm();
-          notify('success', `已成功解析并填入《${title || id}》`);
-        } catch (err) {
-          notify('error', `解析失败：${err.message || '网络或接口异常'}`);
+        } catch (error) {
+          if (root.querySelector('#sc-item-form') === form) notify('error', errorMessage(error));
         } finally {
-          if (btn) {
-            btn.disabled = false;
-            btn.textContent = '一键填入';
-          }
+          button.disabled = false;
+          button.textContent = '填入资料';
         }
       }
 
       async function saveItem(event) {
-        event.preventDefault(); const form = new FormData(event.currentTarget); const old = state.itemDraft;
+        event.preventDefault();
+        syncItemDraftFromForm();
+        const form = new FormData(event.currentTarget);
+        const old = state.itemDraft;
         const category = String(form.get('category') || '');
         const subcategory = String(form.get('subcategory') || '');
         const movedGroup = Boolean(old._name) && (old.category !== category || (old.subcategory || '') !== subcategory);
@@ -1390,10 +1528,10 @@
           tags: standardFields.tags, template: old.template || '', customFields,
           published: form.get('published') === 'on'
         };
-        state.itemDraft = { ...payload, _name: old._name };
+        state.itemDraft = { ...old, ...payload };
         state.saving = true; render();
         try { await request(old._name ? 'put' : 'post', old._name ? `/items/${old._name}` : '/items', payload); state.saving = false; notify('success', old._name ? '展示内容已更新' : '展示内容已添加'); state.itemDraft = null; await load(); }
-        catch (error) { state.saving = false; state.itemDraft = { ...payload, _name: old._name }; notify('error', errorMessage(error)); render(); }
+        catch (error) { state.saving = false; state.itemDraft = { ...old, ...payload }; notify('error', errorMessage(error)); render(); }
       }
 
       async function saveTemplate(event) { event.preventDefault(); const form=new FormData(event.currentTarget); const old=state.templateDraft; const previousFields = (old && Array.isArray(old.fields)) ? old.fields : []; const fields=form.getAll('fieldLabel').map((label,index)=>{ const key = String(form.getAll('fieldKey')[index] || `field_${Date.now()}_${index}`); const previous = previousFields.find((p) => p.key === key); return { key, label: String(label).trim(), type: String(form.getAll('fieldType')[index] || 'text'), unit: String(form.getAll('fieldUnit')[index] || '').trim(), placeholder: String(form.getAll('fieldPlaceholder')[index] || '').trim(), helpText: String(form.getAll('fieldHelp')[index] || '').trim(), required: form.get(`fieldRequired_${index}`) === 'on', showInCard: form.get(`fieldShowInCard_${index}`) === 'on', builtin: !!(previous && previous.builtin), core: !!(previous && previous.core) }; }).filter((field) => field.label).slice(0, 12); const payload = { displayName: form.get('displayName'), icon: form.get('icon'), description: form.get('description'), fields }; try { await request(old._name ? 'put' : 'post', old._name ? `/templates/${old._name}` : '/templates', payload); state.templateDraft = null; notify('success', old._name ? '模板已更新' : '模板已创建'); await load(); } catch (error) { notify('error', errorMessage(error)); } }

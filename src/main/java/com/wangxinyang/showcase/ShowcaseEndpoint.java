@@ -49,7 +49,7 @@ import run.halo.app.infra.SystemSetting;
 @Component
 @RequiredArgsConstructor
 public class ShowcaseEndpoint implements CustomEndpoint {
-    private static final String SETTINGS_NAME = "showcase-settings";
+    private static final String SETTINGS_NAME = ShowcaseSettings.RESOURCE_NAME;
     private static final String STEAM_PLUGIN_NAME = "steam";
     private static final String COMMENT_WIDGET_PLUGIN_NAME = "PluginCommentWidget";
     private static final String COMMENT_WIDGET_NEXT_PLUGIN_NAME = "PluginCommentNext";
@@ -162,14 +162,12 @@ public class ShowcaseEndpoint implements CustomEndpoint {
 
     private Mono<ServerResponse> publicPage() {
         var showcaseSettings = client.fetch(ShowcaseSettings.class, SETTINGS_NAME)
-            .map(ShowcaseSettings::getSpec)
+            .mapNotNull(ShowcaseSettings::getSpec)
             .map(this::normalizeSettings)
             .defaultIfEmpty(ShowcaseSettings.defaults());
-        var siteSettings = client.fetch(ConfigMap.class, SystemSetting.SYSTEM_CONFIG)
-            .map(ConfigMap::getData)
-            .flatMap(data -> Mono.justOrEmpty(SystemSetting.get(data,
-                SystemSetting.Basic.GROUP, SystemSetting.Basic.class)))
-            .defaultIfEmpty(new SystemSetting.Basic());
+        var system = client.fetch(ConfigMap.class, SystemSetting.SYSTEM_CONFIG)
+            .mapNotNull(ConfigMap::getData)
+            .defaultIfEmpty(Map.of());
         var steamStatus = client.fetch(Plugin.class, STEAM_PLUGIN_NAME)
             .map(this::steamStatus)
             .defaultIfEmpty(SteamStatus.notInstalled());
@@ -179,9 +177,15 @@ public class ShowcaseEndpoint implements CustomEndpoint {
         var commentNextStatus = client.fetch(Plugin.class, COMMENT_WIDGET_NEXT_PLUGIN_NAME)
             .map(plugin -> commentWidgetStatus(plugin, "评论组件 Next", COMMENT_WIDGET_NEXT_PLUGIN_NAME))
             .defaultIfEmpty(CommentWidgetStatus.notInstalled("评论组件 Next", COMMENT_WIDGET_NEXT_PLUGIN_NAME));
-        return Mono.zip(showcaseSettings, siteSettings, steamStatus, commentStatus, commentNextStatus)
-            .map(tuple -> publicSettings(tuple.getT1(), tuple.getT2(), tuple.getT3(), tuple.getT4(), tuple.getT5()))
-            .map(this::toPublicPage)
+        return Mono.zip(showcaseSettings, system, steamStatus, commentStatus, commentNextStatus)
+            .flatMap(tuple -> {
+                var spec = tuple.getT1();
+                var systemConfig = tuple.getT2();
+                var settings = publicSettings(spec, ShowcaseTheme.siteSettings(systemConfig),
+                    tuple.getT3(), tuple.getT4(), tuple.getT5());
+                return ShowcaseTheme.resolve(client, systemConfig, spec.getThemeColor())
+                    .map(appearance -> toPublicPage(settings, appearance.color()));
+            })
             .flatMap(this::publicOk)
             .onErrorResume(this::publicErrorResponse);
     }
@@ -202,10 +206,10 @@ public class ShowcaseEndpoint implements CustomEndpoint {
             counters.get("totalVisitors"), counters.get("totalVisits"));
     }
 
-    private PublicPage toPublicPage(PublicSettings publicSettings) {
+    private PublicPage toPublicPage(PublicSettings publicSettings, String themeColor) {
         return new PublicPage(publicSettings.pageTitle(), publicSettings.subtitle(),
             publicSettings.ownerText(),
-            publicSettings.themeColor(), publicSettings.effectEnabled(),
+            themeColor, publicSettings.effectEnabled(),
             publicSettings.effectType(),
             publicSettings.commentEnabled(), publicSettings.detailCommentEnabled(),
             publicSettings.commentType(),
@@ -620,7 +624,7 @@ public class ShowcaseEndpoint implements CustomEndpoint {
     private PublicSettings publicSettings(ShowcaseSettings.SettingsSpec showcase,
         SystemSetting.Basic site, SteamStatus steamStatus,
         CommentWidgetStatus commentWidgetStatus, CommentWidgetStatus commentWidgetNextStatus) {
-        var siteName = orDefault(trim(site.getTitle(), 120), "我的博客");
+        var siteName = ShowcaseSettings.normalizeSiteName(site.getTitle());
         // Keep the navigation logo and browser favicon independent. The navigation
         // follows Halo's site Logo setting, while the document icon follows Favicon.
         var siteLogo = trim(site.getLogo(), 2000);
@@ -1240,10 +1244,8 @@ public class ShowcaseEndpoint implements CustomEndpoint {
 
     private ShowcaseSettings.SettingsSpec normalizeSettings(ShowcaseSettings.SettingsSpec spec) {
         var defaults = ShowcaseSettings.defaults();
-        spec.setPageTitle(orDefault(trim(spec.getPageTitle(), 80), defaults.getPageTitle()));
-        spec.setSubtitle(orDefault(trim(spec.getSubtitle(), 180), defaults.getSubtitle()));
-        spec.setOwnerText(orDefault(trim(spec.getOwnerText(), 180), defaults.getOwnerText()));
-        spec.setThemeColor(normalizeHexColor(spec.getThemeColor()));
+        ShowcaseSettings.normalizePageText(spec);
+        spec.setThemeColor(ShowcaseSettings.normalizeThemeColor(spec.getThemeColor()));
         if (spec.getEffectEnabled() == null) spec.setEffectEnabled(defaults.getEffectEnabled());
         var effectType = trim(spec.getEffectType(), 20).toLowerCase(java.util.Locale.ROOT);
         spec.setEffectType("stars".equals(effectType) ? "stars" : "sakura");
@@ -1271,7 +1273,6 @@ public class ShowcaseEndpoint implements CustomEndpoint {
         spec.setContentBackgroundOpacity(clampPercent(spec.getContentBackgroundOpacity(), defaults.getContentBackgroundOpacity()));
         spec.setContentBackgroundSaturation(clampPercent(spec.getContentBackgroundSaturation(), defaults.getContentBackgroundSaturation()));
         if (spec.getSignatureEnabled() == null) spec.setSignatureEnabled(defaults.getSignatureEnabled());
-        spec.setSignatureText(orDefault(trim(spec.getSignatureText(), 240), defaults.getSignatureText()));
         spec.setDefaultItemPosition("start".equalsIgnoreCase(trim(spec.getDefaultItemPosition(), 10)) ? "start" : "end");
         spec.setTmdbApiKey(trim(spec.getTmdbApiKey(), 200));
         return spec;
@@ -1290,18 +1291,6 @@ public class ShowcaseEndpoint implements CustomEndpoint {
 
     private int clampPercent(Integer value, Integer fallback) {
         return Math.max(0, Math.min(100, value == null ? safeInt(fallback) : value));
-    }
-
-    private String normalizeHexColor(String value) {
-        var color = trim(value, 7).toUpperCase(java.util.Locale.ROOT);
-        if (!color.startsWith("#")) color = "#" + color;
-        if (color.matches("#[0-9A-F]{3}")) {
-            color = "#" + color.charAt(1) + color.charAt(1)
-                + color.charAt(2) + color.charAt(2)
-                + color.charAt(3) + color.charAt(3);
-        }
-        return color.matches("#[0-9A-F]{6}")
-            ? color : ShowcaseSettings.DEFAULT_THEME_COLOR;
     }
 
     private ShowcaseSettings newSettings() {
